@@ -3,8 +3,10 @@
  * is still working. Once Pi has been fully idle after the run settles, the
  * session is compacted so the morning starts with a slim context.
  *
- * - Wait: 57 min, 28 min for OpenAI providers (shorter prompt-cache TTL),
- *   so compaction still hits the cache. Chosen when the wait starts.
+ * - Wait: 57 min, 28 min for OpenAI providers, just under the prompt-cache
+ *   TTL: come back earlier and the full context is still cheap to continue;
+ *   later it is cold anyway. Pi's summary request never uses the cache.
+ *   Chosen when the wait starts.
  * - Any new run resets the wait; subagents run inside the parent run.
  * - Run the command again to disarm.
  */
@@ -33,10 +35,13 @@ export default function idleCompact(pi: ExtensionAPI) {
 		ctx.ui.setStatus(STATUS_KEY, undefined);
 	};
 
+	const showWaiting = (ctx: ExtensionContext) =>
+		ctx.ui.setStatus(STATUS_KEY, ctx.ui.theme.fg("accent", "compact when idle"));
+
 	const fire = (ctx: ExtensionContext) => {
 		timer = undefined;
 		// Busy again or work queued: the next agent_settled restarts the wait.
-		if (!ctx.isIdle() || ctx.hasPendingMessages()) return;
+		if (!ctx.isIdle() || ctx.hasPendingMessages()) return showWaiting(ctx);
 		disarm(ctx);
 		ctx.compact({
 			onComplete: () => ctx.ui.notify("Idle compaction done", "info"),
@@ -52,7 +57,7 @@ export default function idleCompact(pi: ExtensionAPI) {
 	};
 
 	pi.registerCommand("idle-compact", {
-		description: "Compact once Pi has been idle 57 min (OpenAI: 28 min) after the current run (toggle)",
+		description: `Compact once Pi has been idle ${DEFAULT_IDLE_MS / MIN} min (OpenAI: ${OPENAI_IDLE_MS / MIN} min) after the current run (toggle)`,
 		handler: async (_args, ctx) => {
 			if (armed) {
 				disarm(ctx);
@@ -61,7 +66,7 @@ export default function idleCompact(pi: ExtensionAPI) {
 			}
 			armed = true;
 			if (ctx.isIdle()) startTimer(ctx);
-			else ctx.ui.setStatus(STATUS_KEY, ctx.ui.theme.fg("accent", "compact when idle"));
+			else showWaiting(ctx);
 			ctx.ui.notify(`Idle compaction armed: ${idleMs(ctx) / MIN} min after the run settles`, "info");
 		},
 	});
@@ -73,7 +78,7 @@ export default function idleCompact(pi: ExtensionAPI) {
 	pi.on("agent_start", (_event, ctx) => {
 		if (!armed) return;
 		clearTimer();
-		ctx.ui.setStatus(STATUS_KEY, ctx.ui.theme.fg("accent", "compact when idle"));
+		showWaiting(ctx);
 	});
 
 	pi.on("session_shutdown", (_event, ctx) => disarm(ctx));

@@ -7,8 +7,11 @@ continue the next morning with a slim context.
 
 ## Why
 
-- Overnight runs leave a large context behind. Compacting right away in the morning
-  costs a full uncached read; compacting shortly before the prompt cache expires reuses it.
+- Overnight runs leave a large context behind. Once the prompt cache has expired, the
+  next request re-reads all of it uncached; a compacted session starts small instead.
+- Waiting just under the cache TTL keeps the option to continue with the full, still
+  cached context if you come back early. The summary request itself never uses the
+  cache (Pi sends it with caching disabled), so its cost doesn't depend on timing.
 - Pi's automatic compaction only triggers near the context limit.
 
 ## Usage
@@ -22,7 +25,8 @@ While the agent is running (or idle), type:
 - Arms a **one-shot** compaction. Run it again to disarm.
 - The wait starts when the run fully settles (retries, queued follow-ups done):
   **57 min** by default, **28 min** for providers starting with `openai` (shorter
-  prompt-cache TTL). The model is checked when the wait starts.
+  prompt-cache TTL). The model is checked when the wait starts. 57 min assumes
+  one-hour cache retention (`PI_CACHE_RETENTION=long`).
 - Any new run resets the wait. Subagents run inside the parent's tool call, so they
   keep Pi busy too.
 - When the timer fires, Pi must be idle with no queued messages; otherwise it stays

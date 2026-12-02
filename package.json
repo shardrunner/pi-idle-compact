@@ -1,7 +1,7 @@
 {
   "name": "pi-idle-compact",
   "version": "0.1.0",
-  "description": "Arm a one-shot compaction that runs once Pi has been idle after the current run, while the prompt cache is still warm.",
+  "description": "Arm a one-shot compaction that runs once Pi has been idle after the current run, before the prompt cache would expire.",
   "license": "MIT",
   "author": "Michael Brunner",
   "type": "module",
