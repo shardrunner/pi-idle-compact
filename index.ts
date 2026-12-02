@@ -4,9 +4,13 @@
  * session is compacted so the morning starts with a slim context.
  *
  * - Wait: 57 min, 28 min for OpenAI providers, just under the prompt-cache
- *   TTL: come back earlier and the full context is still cheap to continue;
- *   later it is cold anyway. Pi's summary request never uses the cache.
- *   Chosen when the wait starts.
+ *   TTL. Chosen when the wait starts.
+ * - The summary is written by an ordinary turn that appends a hidden summary
+ *   request to the conversation, so the provider serves the whole prefix from
+ *   the warm cache (the Claude Code / Codex approach). Pi's own compaction
+ *   sends a standalone uncached request instead.
+ * - The result is a retain-none compaction: the summary plus the agent's last
+ *   reply before it, verbatim.
  * - Any new run resets the wait; subagents run inside the parent run.
  * - Sending a message during the wait (you came back) disarms it, as does
  *   running the command again.
@@ -17,12 +21,62 @@ const MIN = 60 * 1000;
 const DEFAULT_IDLE_MS = 57 * MIN;
 const OPENAI_IDLE_MS = 28 * MIN;
 const STATUS_KEY = "idle-compact";
+const REQUEST_TYPE = "idle-compact-request";
+
+// Pi's SUMMARIZATION_PROMPT (core/compaction/compaction.ts, MIT), plus a no-tools line.
+const SUMMARY_PROMPT = `The messages above are a conversation to summarize. Create a structured context checkpoint summary that another LLM will use to continue the work.
+
+Use this EXACT format:
+
+## Goal
+[What is the user trying to accomplish? Can be multiple items if the session covers different tasks.]
+
+## Constraints & Preferences
+- [Any constraints, preferences, or requirements mentioned by user]
+- [Or "(none)" if none were mentioned]
+
+## Progress
+### Done
+- [x] [Completed tasks/changes]
+
+### In Progress
+- [ ] [Current work]
+
+### Blocked
+- [Issues preventing progress, if any]
+
+## Key Decisions
+- **[Decision]**: [Brief rationale]
+
+## Next Steps
+1. [Ordered list of what should happen next]
+
+## Critical Context
+- [Any data, examples, or references needed to continue]
+- [Or "(none)" if not applicable]
+
+Keep each section concise. Preserve exact file paths, function names, and error messages.
+
+Do not call tools. Reply with the summary only.`;
 
 const idleMs = (ctx: ExtensionContext) =>
 	ctx.model?.provider.startsWith("openai") ? OPENAI_IDLE_MS : DEFAULT_IDLE_MS;
 
+const textOf = (message: { content: unknown }) =>
+	Array.isArray(message.content)
+		? message.content
+				.filter((block) => block.type === "text")
+				.map((block) => block.text)
+				.join("\n")
+				.trim()
+		: "";
+
+const k = (tokens: number) => `${Math.round(tokens / 1000)}k`;
+
 export default function idleCompact(pi: ExtensionAPI) {
 	let armed = false;
+	let ranSinceArm = false; // typing before any run is the task itself, not "coming back"
+	let summarizing = false;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
 	const clearTimer = () => {
@@ -44,10 +98,9 @@ export default function idleCompact(pi: ExtensionAPI) {
 		// Busy again or work queued: the next agent_settled restarts the wait.
 		if (!ctx.isIdle() || ctx.hasPendingMessages()) return showWaiting(ctx);
 		disarm(ctx);
-		ctx.compact({
-			onComplete: () => ctx.ui.notify("Idle compaction done", "info"),
-			onError: (error) => ctx.ui.notify(`Idle compaction failed: ${error.message}`, "error"),
-		});
+		summarizing = true;
+		ctx.ui.setStatus(STATUS_KEY, ctx.ui.theme.fg("accent", "writing summary"));
+		pi.sendMessage({ customType: REQUEST_TYPE, content: SUMMARY_PROMPT, display: false }, { triggerTurn: true });
 	};
 
 	const startTimer = (ctx: ExtensionContext) => {
@@ -66,14 +119,56 @@ export default function idleCompact(pi: ExtensionAPI) {
 				return;
 			}
 			armed = true;
+			ranSinceArm = false;
 			if (ctx.isIdle()) startTimer(ctx);
 			else showWaiting(ctx);
 			ctx.ui.notify(`Idle compaction armed: ${idleMs(ctx) / MIN} min after the run settles`, "info");
 		},
 	});
 
+	pi.on("tool_call", () => {
+		if (summarizing) return { block: true, reason: "Tools are disabled while writing the compaction summary.", terminate: true };
+	});
+
+	// The summary turn ends here: turn its reply into the compaction.
+	pi.on("agent_before_settle", (event, ctx) => {
+		if (!summarizing) return;
+		summarizing = false;
+		ctx.ui.setStatus(STATUS_KEY, undefined);
+		const messages = event.context.contextMessages;
+		const requestIndex = messages.findLastIndex((m) => m.role === "custom" && m.customType === REQUEST_TYPE);
+		const reply = messages[requestIndex + 1];
+		const fail = (why: string) => void ctx.ui.notify(`Idle compaction failed: ${why}`, "error");
+
+		if (event.outcome !== "completed") return fail(`summary turn ${event.outcome}`);
+		if (requestIndex < 0 || requestIndex + 2 !== messages.length || reply?.role !== "assistant")
+			return fail("summary turn did not end with a single reply");
+		if (reply.stopReason !== "stop" || reply.content.some((block) => block.type === "toolCall"))
+			return fail(`summary reply stopped with ${reply.stopReason}`);
+		const summary = textOf(reply);
+		if (!summary) return fail("summary reply was empty");
+
+		const lastReply = messages.slice(0, requestIndex).findLast((m) => m.role === "assistant");
+		const lastText = lastReply ? textOf(lastReply) : "";
+		const { input, cacheRead, cacheWrite } = reply.usage;
+		ctx.ui.notify(`Idle compaction done: ${k(cacheRead)} of ${k(input + cacheRead + cacheWrite)} prompt tokens from cache`, "info");
+		return {
+			entries: [
+				...event.entries,
+				{
+					type: "compaction",
+					summary: lastText ? `${summary}\n\n## Last Assistant Message (verbatim)\n\n${lastText}` : summary,
+					firstKeptEntryId: null,
+					usage: reply.usage,
+				},
+			],
+		};
+	});
+
 	pi.on("agent_settled", (_event, ctx) => {
-		if (armed) startTimer(ctx);
+		if (!armed) return;
+		ranSinceArm = true;
+		startTimer(ctx);
 	});
 
 	pi.on("agent_start", (_event, ctx) => {
@@ -84,7 +179,7 @@ export default function idleCompact(pi: ExtensionAPI) {
 
 	// Typing during the wait means the user is back: keep the full context.
 	pi.on("input", (event, ctx) => {
-		if (!timer || event.source === "extension") return;
+		if (!timer || !ranSinceArm || event.source === "extension") return;
 		disarm(ctx);
 		ctx.ui.notify("Idle compaction disarmed: welcome back", "info");
 	});
@@ -94,5 +189,8 @@ export default function idleCompact(pi: ExtensionAPI) {
 		if (armed && event.reason === "manual") disarm(ctx);
 	});
 
-	pi.on("session_shutdown", (_event, ctx) => disarm(ctx));
+	pi.on("session_shutdown", (_event, ctx) => {
+		summarizing = false;
+		disarm(ctx);
+	});
 }

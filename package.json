@@ -1,7 +1,7 @@
 {
   "name": "pi-idle-compact",
   "version": "0.1.0",
-  "description": "Arm a one-shot compaction that runs once Pi has been idle after the current run, before the prompt cache would expire.",
+  "description": "Arm a one-shot compaction that runs once Pi has been idle after the current run, with a cache-reusing summary before the prompt cache expires.",
   "license": "MIT",
   "author": "Michael Brunner",
   "type": "module",
@@ -24,8 +24,9 @@
     ]
   },
   "scripts": {
+    "test": "node --test *.test.ts",
     "typecheck": "tsc --noEmit",
-    "check": "npm run typecheck"
+    "check": "npm run typecheck && npm test"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*"
