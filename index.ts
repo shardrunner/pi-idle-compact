@@ -81,5 +81,10 @@ export default function idleCompact(pi: ExtensionAPI) {
 		showWaiting(ctx);
 	});
 
+	// A manual /compact already did the job.
+	pi.on("session_compact", (event, ctx) => {
+		if (armed && event.reason === "manual") disarm(ctx);
+	});
+
 	pi.on("session_shutdown", (_event, ctx) => disarm(ctx));
 }
