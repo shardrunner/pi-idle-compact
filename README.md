@@ -32,7 +32,9 @@ While the agent is running (or idle), type:
 - When the timer fires, Pi must be idle with no queued messages; otherwise it stays
   armed and waits for the next settled run.
 - Footer status: `compact when idle` while running, `compact @ HH:MM` while waiting.
-- Quit, reload, session switch, or a manual `/compact` disarms it.
+- Sending a message during the wait (you came back) disarms it, so it won't compact
+  later in your day. Messages sent while the run is still going don't count.
+- Quit, reload, session switch, or a manual `/compact` disarms it too.
 
 Timings are constants at the top of `index.ts`.
 

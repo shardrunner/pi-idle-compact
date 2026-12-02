@@ -8,7 +8,8 @@
  *   later it is cold anyway. Pi's summary request never uses the cache.
  *   Chosen when the wait starts.
  * - Any new run resets the wait; subagents run inside the parent run.
- * - Run the command again to disarm.
+ * - Sending a message during the wait (you came back) disarms it, as does
+ *   running the command again.
  */
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
@@ -79,6 +80,13 @@ export default function idleCompact(pi: ExtensionAPI) {
 		if (!armed) return;
 		clearTimer();
 		showWaiting(ctx);
+	});
+
+	// Typing during the wait means the user is back: keep the full context.
+	pi.on("input", (event, ctx) => {
+		if (!timer || event.source === "extension") return;
+		disarm(ctx);
+		ctx.ui.notify("Idle compaction disarmed: welcome back", "info");
 	});
 
 	// A manual /compact already did the job.
