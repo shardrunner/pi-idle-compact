@@ -12,8 +12,8 @@ continue the next morning with a slim context.
 - Pi's own compaction sends a standalone summary request with caching disabled, so the
   whole context is billed at full price. This extension writes the summary the way
   Claude Code and Codex do: the conversation's normal request plus one appended summary
-  request, so the provider serves the prefix from the warm cache (roughly 10-20x
-  cheaper on input).
+  request, so the provider serves the prefix from the warm cache, billed at the
+  provider's cache-read rate.
 - Waiting just under the cache TTL keeps the option to continue with the full, still
   cached context if you come back early, and compacts while the cache is still warm.
 - Pi's automatic compaction only triggers near the context limit.
