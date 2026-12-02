@@ -1,0 +1,38 @@
+{
+  "name": "pi-idle-compact",
+  "version": "0.1.0",
+  "description": "Arm a one-shot compaction that runs once Pi has been idle after the current run, while the prompt cache is still warm.",
+  "license": "MIT",
+  "author": "Michael Brunner",
+  "type": "module",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "keywords": [
+    "pi-package",
+    "pi",
+    "compaction"
+  ],
+  "files": [
+    "index.ts",
+    "README.md",
+    "LICENSE"
+  ],
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "check": "npm run typecheck"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.7.0",
+    "@types/node": "^22.19.0",
+    "typescript": "~5.9.3"
+  }
+}

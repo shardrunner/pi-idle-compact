@@ -1,0 +1,80 @@
+/**
+ * `/idle-compact` arms a one-shot compaction, typically while an overnight run
+ * is still working. Once Pi has been fully idle after the run settles, the
+ * session is compacted so the morning starts with a slim context.
+ *
+ * - Wait: 57 min, 28 min for OpenAI providers (shorter prompt-cache TTL),
+ *   so compaction still hits the cache. Chosen when the wait starts.
+ * - Any new run resets the wait; subagents run inside the parent run.
+ * - Run the command again to disarm.
+ */
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+
+const MIN = 60 * 1000;
+const DEFAULT_IDLE_MS = 57 * MIN;
+const OPENAI_IDLE_MS = 28 * MIN;
+const STATUS_KEY = "idle-compact";
+
+const idleMs = (ctx: ExtensionContext) =>
+	ctx.model?.provider.startsWith("openai") ? OPENAI_IDLE_MS : DEFAULT_IDLE_MS;
+
+export default function idleCompact(pi: ExtensionAPI) {
+	let armed = false;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+
+	const clearTimer = () => {
+		if (timer) clearTimeout(timer);
+		timer = undefined;
+	};
+
+	const disarm = (ctx: ExtensionContext) => {
+		armed = false;
+		clearTimer();
+		ctx.ui.setStatus(STATUS_KEY, undefined);
+	};
+
+	const fire = (ctx: ExtensionContext) => {
+		timer = undefined;
+		// Busy again or work queued: the next agent_settled restarts the wait.
+		if (!ctx.isIdle() || ctx.hasPendingMessages()) return;
+		disarm(ctx);
+		ctx.compact({
+			onComplete: () => ctx.ui.notify("Idle compaction done", "info"),
+			onError: (error) => ctx.ui.notify(`Idle compaction failed: ${error.message}`, "error"),
+		});
+	};
+
+	const startTimer = (ctx: ExtensionContext) => {
+		clearTimer();
+		const ms = idleMs(ctx);
+		timer = setTimeout(() => fire(ctx), ms);
+		ctx.ui.setStatus(STATUS_KEY, ctx.ui.theme.fg("accent", `compact @ ${new Date(Date.now() + ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`));
+	};
+
+	pi.registerCommand("idle-compact", {
+		description: "Compact once Pi has been idle 57 min (OpenAI: 28 min) after the current run (toggle)",
+		handler: async (_args, ctx) => {
+			if (armed) {
+				disarm(ctx);
+				ctx.ui.notify("Idle compaction disarmed", "info");
+				return;
+			}
+			armed = true;
+			if (ctx.isIdle()) startTimer(ctx);
+			else ctx.ui.setStatus(STATUS_KEY, ctx.ui.theme.fg("accent", "compact when idle"));
+			ctx.ui.notify(`Idle compaction armed: ${idleMs(ctx) / MIN} min after the run settles`, "info");
+		},
+	});
+
+	pi.on("agent_settled", (_event, ctx) => {
+		if (armed) startTimer(ctx);
+	});
+
+	pi.on("agent_start", (_event, ctx) => {
+		if (!armed) return;
+		clearTimer();
+		ctx.ui.setStatus(STATUS_KEY, ctx.ui.theme.fg("accent", "compact when idle"));
+	});
+
+	pi.on("session_shutdown", (_event, ctx) => disarm(ctx));
+}
