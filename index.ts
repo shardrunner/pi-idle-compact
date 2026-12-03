@@ -159,7 +159,7 @@ export default function idleCompact(pi: ExtensionAPI) {
 					type: "compaction",
 					summary: lastText ? `${summary}\n\n## Last Assistant Message (verbatim)\n\n${lastText}` : summary,
 					firstKeptEntryId: null,
-					usage: reply.usage,
+					// No usage: the summary reply is already in the session and billed there.
 				},
 			],
 		};

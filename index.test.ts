@@ -81,7 +81,7 @@ test("summary turn becomes a retain-none compaction with the last reply verbatim
 	assert.equal(entry.firstKeptEntryId, null);
 	assert.match(entry.summary, /^## Goal\nSummary body/);
 	assert.match(entry.summary, /Overnight result: all 12 tests pass\.$/);
-	assert.equal(entry.usage.cacheRead, 90_000);
+	assert.equal(entry.usage, undefined); // The summary reply carries it.
 
 	// Tools work again afterwards.
 	assert.equal(t.emit("tool_call", { toolName: "bash" })![0], undefined);
