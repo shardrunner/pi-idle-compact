@@ -71,7 +71,7 @@ npm run check
 npm pack --dry-run
 ```
 
-`check` runs strict TypeScript checking against Pi 1.8.0 types and a small offline
+`check` runs strict TypeScript checking against Pi 1.10.0 types and a small offline
 suite with fake timers (summary turn → compaction, failure path, disarm rules), plus a
 real SDK session on an offline faux model that checks the summary is billed once.
 
